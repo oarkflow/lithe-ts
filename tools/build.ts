@@ -902,7 +902,7 @@ async function buildProjectInto(projectDir, options = {}) {
 		while (q.length) {
 			const mod = q.shift();
 			for (const dep of moduleGraph[mod] || []) {
-				if (!includeDynamic && dep.dynamic) continue;
+				if (!includeDynamic && dep.dynamic && !dep.event) continue;
 				const target = normalizeDep(mod, dep.spec);
 				if (!moduleGraph[target] || seen.has(target)) continue;
 				seen.add(target);
@@ -921,15 +921,8 @@ async function buildProjectInto(projectDir, options = {}) {
 		for (const key of Object.keys(moduleGraph)) {
 			if (key.startsWith('src/') && !reachable.has(key)) delete moduleGraph[key];
 		}
-		const eventDir = path.join(out, '__lithe_events');
-		if (await exists(eventDir)) {
-			for (const file of (await walk(eventDir)).filter(f => /\.js(?:\.map)?$/.test(f))) {
-				const rel = '__lithe_events/' + path.relative(eventDir, file).replace(/\\/g, '/').replace(/\.map$/, '');
-				if (!reachable.has(rel)) await fs.rm(file, { force: true });
-			}
-		}
 		for (const key of Object.keys(moduleGraph)) {
-			if ((key.startsWith('src/') || key.startsWith('__lithe_events/')) && !reachable.has(key)) {
+			if (key.startsWith('__lithe_events/') && !reachable.has(key)) {
 				delete moduleGraph[key];
 			}
 		}

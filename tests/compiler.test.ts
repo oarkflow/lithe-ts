@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { transformJSX, compileModule } from '../src/compiler/jsx.ts';
 import { semanticTypecheck } from '../src/compiler/typecheck.ts';
+import { treeShakeModule } from '../tools/tree-shake.ts';
 
 test('JSX compiler transforms elements, components, fragments and expressions', () => {
 	const source = `const x=<><div class="x">Hello {name}</div><Card value={count}/></>;`;
@@ -49,4 +50,28 @@ test('semantic typecheck reports unsupported advanced TypeScript as warnings', (
 	assert.equal(result.ok, true);
 	assert.ok(result.issues.some(x => x.code === 'TS_UNSUPPORTED_CONDITIONAL' && x.severity === 'warning'));
 	assert.ok(result.issues.some(x => x.code === 'TS_UNSUPPORTED_KEYOF' && x.severity === 'warning'));
+});
+
+test('tree shaking on large modules stays fast enough for production builds', () => {
+	const exportsList: string[] = [];
+	for (let i = 0; i < 1200; i++) exportsList.push(`export const val${i} = ${i};`);
+	const unusedList: string[] = [];
+	for (let i = 0; i < 1800; i++) unusedList.push(`const dead${i} = ${i};`);
+	const source = [
+		"import { keep } from './dep';",
+		...exportsList,
+		...unusedList,
+		"export function keep() { return 1; }",
+		"export function unused() { return 2; }",
+		"export const used = keep();",
+		"const unrelated = 10;",
+		"export default used;",
+	].join('\n');
+
+	const start = Date.now();
+	const result = treeShakeModule(source, new Set(['keep', 'default']), { entry: false });
+	const elapsed = Date.now() - start;
+
+	assert.ok(result.code.includes('keep'));
+	assert.ok(elapsed < 2500, `tree shake took too long: ${elapsed}ms`);
 });

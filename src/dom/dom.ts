@@ -214,7 +214,8 @@ export function __setAttribute(el: any, key: string, value: any, previous?: any,
             let fn: any;
             const lazy = async function (this: any, event: any) {
                 if (!fn) {
-                    const mod = await import(value.module);
+                    const bundled = (globalThis as any).__litheImport;
+                    const mod = typeof bundled === 'function' ? await bundled(String(value.module).replace(/^\//, '')) : await import(value.module);
                     fn = mod[value.exportName];
                     if (typeof fn !== 'function') throw new TypeError(`Event symbol ${value.exportName} is not callable`);
                 }

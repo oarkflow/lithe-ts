@@ -26,6 +26,20 @@ test('V8-backed JavaScript validation accepts full module grammar and reports sy
 	assert.equal(bad.valid, false); assert.ok(bad.diagnostics.length >= 1); assert.equal(bad.diagnostics[0].file, 'bad.js');
 });
 
+test('validation stays fast for large module files', () => {
+	const blueprints = ['export const keep = 1;'];
+	for (let i = 0; i < 5000; i++) blueprints.push(`const item${i} = ${i};`);
+	blueprints.push('export default keep;');
+	const source = blueprints.join('\n');
+	const start = Date.now();
+	for (let i = 0; i < 50; i++) {
+		const result = validateJavaScript(source, { filename: 'large.js', maxErrors: 2 });
+		assert.equal(result.valid, true);
+	}
+	const elapsed = Date.now() - start;
+	assert.ok(elapsed < 1500, `validation took too long: ${elapsed}ms`);
+});
+
 test('compiler emits direct native DOM instructions, member components, lazy event symbols and accessibility diagnostics', () => {
 	const out = compileModule(`import { save } from './events.ts';\nexport function Page(){ return <main><button onClick={save}>Save</button><router.View/></main> }`, { runtimeImport: '@oarkflow/lithe/dom', filename: 'src/page.jsx' });
 	assert.match(out.code, /compiledElement\("main"/);

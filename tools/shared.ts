@@ -16,13 +16,13 @@ export async function exists(file) {
 }
 
 export async function walk(dir) {
-	const out = [];
-	for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+	const entries = await fs.readdir(dir, { withFileTypes: true });
+	const nested = await Promise.all(entries.map(async (entry) => {
 		const full = path.join(dir, entry.name);
-		if (entry.isDirectory()) out.push(...await walk(full));
-		else out.push(full);
-	}
-	return out;
+		if (entry.isDirectory()) return await walk(full);
+		return [full];
+	}));
+	return nested.flat();
 }
 
 export async function ensureDir(file) {
@@ -209,7 +209,7 @@ export async function loadProjectAliases(projectRoot: string): Promise<Record<st
 				}
 			}
 		}
-	} catch {}
+	} catch { }
 
 	for (const tsConfigName of ['tsconfig.json', 'jsconfig.json']) {
 		try {
@@ -227,7 +227,7 @@ export async function loadProjectAliases(projectRoot: string): Promise<Record<st
 					}
 				}
 			}
-		} catch {}
+		} catch { }
 	}
 
 	return customAliases;

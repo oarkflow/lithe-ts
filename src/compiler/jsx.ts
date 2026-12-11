@@ -487,9 +487,88 @@ function arrowInfo(expr) {
         async: /^async\b/.test(expr)
     };
 }
+// Blanks out the contents of string and template literals (preserving
+// length, so indices still line up with the original text) before
+// `identifierRefs` scans for identifier-shaped tokens. Without this, a
+// call like `setField('dos', value)` has its string literal's content
+// misread as a bare reference to a free variable named `dos`, which then
+// gets added to a captured event handler's closure-capture list and
+// throws a ReferenceError the first time the handler fires (there is no
+// such variable to capture). `${...}` interpolations inside template
+// literals are real code, not literal text, so their contents are left
+// unmasked (recursively, since they can themselves contain nested
+// strings/templates).
+function maskLiteralsForIdentifierScan(text) {
+    const out = text.split('');
+    const n = text.length;
+    let i = 0;
+    while (i < n) {
+        const c = text[i];
+        if (c === '"' || c === "'") {
+            const end = skipString(text, i);
+            for (let k = i; k < end; k++) out[k] = ' ';
+            i = end;
+            continue;
+        }
+        if (c === '`') {
+            i = maskTemplateLiteralForScan(text, i, out);
+            continue;
+        }
+        i++;
+    }
+    return out.join('');
+}
+function maskTemplateLiteralForScan(text, start, out) {
+    const n = text.length;
+    let i = start;
+    out[i] = ' ';
+    i++;
+    while (i < n) {
+        if (text[i] === '\\') {
+            out[i] = ' ';
+            out[i + 1] = ' ';
+            i += 2;
+            continue;
+        }
+        if (text[i] === '`') {
+            out[i] = ' ';
+            i++;
+            break;
+        }
+        if (text[i] === '$' && text[i + 1] === '{') {
+            out[i] = ' ';
+            out[i + 1] = ' ';
+            const expr = readBalanced(text, i + 1, '{', '}');
+            maskNestedLiteralsInRange(text, i + 2, expr.end - 1, out);
+            i = expr.end;
+            continue;
+        }
+        out[i] = ' ';
+        i++;
+    }
+    return i;
+}
+function maskNestedLiteralsInRange(text, start, end, out) {
+    let i = start;
+    while (i < end) {
+        const c = text[i];
+        if (c === '"' || c === "'") {
+            const stringEnd = skipString(text, i);
+            for (let k = i; k < Math.min(stringEnd, end); k++) out[k] = ' ';
+            i = stringEnd;
+            continue;
+        }
+        if (c === '`') {
+            i = maskTemplateLiteralForScan(text, i, out);
+            continue;
+        }
+        i++;
+    }
+}
 function identifierRefs(text) {
+    const masked = maskLiteralsForIdentifierScan(text);
     const out = [];
-    for (const m of text.matchAll(/\b[A-Za-z_$][\w$]*\b/g)) {
+    for (const m of masked.matchAll(/\b[A-Za-z_$][\w$]*\b/g)) {
         const name = m[0],
             prev = text[m.index - 1],
             next = text[m.index + name.length];

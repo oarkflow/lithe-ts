@@ -23,7 +23,36 @@ test('safe captured event handlers become independent lazy chunks and retain imp
 		'src/main.jsx': `import {mount} from '@oarkflow/lithe/dom'; import {save} from './api.ts'; function App(){const id=42;return <button onClick={()=>save(id)}>Save</button>} mount(document.querySelector('#app'),<App/>);`,
 		'lithe.config.json': JSON.stringify({ performance: { totalBytes: 1000000, jsGzip: 1000000 } })
 	});
-	try { const { out, manifest } = await buildProject(root); assert.equal(manifest.eventChunks.length, 1); assert.equal(manifest.minified, true); assert.equal(manifest.sourceMaps, false); assert.equal((await fs.readdir(path.join(out, 'src'))).some(file => file.endsWith('.map')), false); const chunk = manifest.eventChunks[0].chunk; const main = await fs.readFile(path.join(out, 'src/main.js'), 'utf8'), event = await fs.readFile(path.join(out, '__lithe_events', chunk), 'utf8'); assert.match(main, /capturedEventSymbol\("\/__lithe_events\//); assert.doesNotMatch(main, /import\{save\}/); assert.match(event, /from"\/src\/api\.js"/); assert.equal(await fs.readFile(path.join(out, 'src/api.js'), 'utf8').then(() => true), true); } finally { await fs.rm(root, { recursive: true, force: true }); }
+	try {
+		const { out, manifest } = await buildProject(root);
+		assert.equal(manifest.eventChunks.length, 1);
+		assert.equal(manifest.minified, true);
+		assert.equal(manifest.sourceMaps, false);
+		assert.equal((await fs.readdir(path.join(out, 'src'))).some(file => file.endsWith('.map')), false);
+		const chunk = manifest.eventChunks[0].chunk;
+		const main = await fs.readFile(path.join(out, 'src/main.js'), 'utf8');
+		const event = await fs.readFile(path.join(out, '__lithe_events', chunk), 'utf8');
+		assert.match(main, /capturedEventSymbol\("\/__lithe_events\//);
+		assert.match(event, /from"\/src\/api\.js"/);
+		assert.match(event, /save\(/);
+		assert.equal(await fs.readFile(path.join(out, 'src/api.js'), 'utf8').then(() => true), true);
+	} finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('build keeps generated captured event chunk files in the output', async () => {
+	const root = await project({
+		'public/index.html': '<!doctype html><div id="app"></div><script type="module" src="/src/main.jsx"></script>',
+		'src/api.js': 'export async function save(id){return id}',
+		'src/main.jsx': `import {mount} from '@oarkflow/lithe/dom'; import {save} from './api.ts'; function App(){const id=42;return <button onClick={()=>save(id)}>Save</button>} mount(document.querySelector('#app'),<App/>);`,
+		'lithe.config.json': JSON.stringify({ performance: { totalBytes: 1000000, jsGzip: 1000000 } })
+	});
+	try {
+		const { out, manifest } = await buildProject(root);
+		assert.equal(manifest.eventChunks.length, 1);
+		assert.ok((await fs.readdir(path.join(out, '__lithe_events'))).length > 0, 'captured event chunk files must remain in the built output');
+	} finally {
+		await fs.rm(root, { recursive: true, force: true });
+	}
 });
 
 test('captured event extraction refuses handlers that mutate captured state', () => {

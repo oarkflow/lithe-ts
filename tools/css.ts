@@ -232,15 +232,38 @@ export async function processCSSImports(code, sourceFile, root, collector) {
 }
 
 export function removeUnusedNamedImports(code) {
-	return code.replace(/import\s*\{([^}]+)\}\s*from\s*(['"][^'"]+['"])\s*;?/g, (full, body, spec) => {
+	const matches = [...code.matchAll(/import\s*\{([^}]+)\}\s*from\s*(['"][^'"]+['"])\s*;?/g)];
+	if (!matches.length) return code;
+	const edits: Array<{ start: number; end: number; text: string }> = [];
+	for (const match of matches) {
+		const full = match[0];
+		const body = match[1];
+		const spec = match[2];
 		const keep = body.split(',').map(x => x.trim()).filter(Boolean).filter(part => {
 			const local = (part.split(/\s+as\s+/)[1] || part.split(/\s+as\s+/)[0]).trim();
-			const idx = code.indexOf(full);
-			const rest = idx >= 0 ? code.slice(0, idx) + code.slice(idx + full.length) : code;
-			return new RegExp(`\\b${local}\\b`).test(rest);
+			let count = 0;
+			let i = 0;
+			while (i <= code.length - local.length) {
+				const idx = code.indexOf(local, i);
+				if (idx < 0) break;
+				const prev = idx > 0 ? code[idx - 1] : '';
+				const next = code[idx + local.length] ?? '';
+				if (!/[A-Za-z0-9_$]/.test(prev) && !/[A-Za-z0-9_$]/.test(next)) count++;
+				i = idx + local.length;
+			}
+			return count > 0;
 		});
-		return keep.length ? `import { ${keep.join(', ')} } from ${spec};` : '';
-	});
+		edits.push({
+			start: match.index,
+			end: match.index + full.length,
+			text: keep.length ? `import { ${keep.join(', ')} } from ${spec};` : ''
+		});
+	}
+	let out = code;
+	for (const edit of edits.sort((a, b) => b.start - a.start)) {
+		out = out.slice(0, edit.start) + edit.text + out.slice(edit.end);
+	}
+	return out;
 }
 
 export function collectCSSClassNames(jsFiles: Map<string, string>): Set<string> {

@@ -174,7 +174,7 @@ function packageExports(exportsMap, mode: LibraryBuildMode) {
 	return out;
 }
 
-async function writeCompiledTS(from: string, to: string, executable = false) {
+async function writeCompiledTS(from: string, to: string, executable = false): Promise<boolean> {
 	const source = await fs.readFile(from, 'utf8');
 	const filename = path.relative(FRAMEWORK_ROOT, from);
 	let code = rewriteBuiltImports(stripTypeScript(source, { filename }));
@@ -191,6 +191,7 @@ async function writeCompiledTS(from: string, to: string, executable = false) {
 	await ensureDir(to);
 	await fs.writeFile(to, code);
 	if (executable) await fs.chmod(to, 0o755);
+	return code.trim().length > 0;
 }
 
 function includeSourceFile(rel: string, mode: LibraryBuildMode) {
@@ -208,26 +209,35 @@ export async function buildLibraryPackage(options: { outDir?: string; mode?: Lib
 	await fs.mkdir(outDir, { recursive: true });
 
 	const emitted: string[] = [];
+	const jobs: Array<() => Promise<void>> = [];
 	for (const dir of mode === 'full' ? ['src', 'tools'] : ['src']) {
 		for (const file of await walk(path.join(FRAMEWORK_ROOT, dir))) {
 			const rel = path.relative(FRAMEWORK_ROOT, file);
 			if (dir === 'src' && !includeSourceFile(rel, mode)) continue;
 			if (file.endsWith('.d.ts')) {
 				const target = path.join(outDir, rel);
-				await copyFile(file, target);
-				emitted.push(path.relative(outDir, target));
+				jobs.push(async () => {
+					await copyFile(file, target);
+					emitted.push(path.relative(outDir, target));
+				});
 			} else if (/\.(ts|tsx)$/.test(file)) {
 				const target = path.join(outDir, rel.replace(/\.(ts|tsx)$/, '.js'));
-				await writeCompiledTS(file, target);
-				if ((await fs.readFile(target, 'utf8')).trim()) emitted.push(path.relative(outDir, target));
-				else await fs.rm(target);
+				jobs.push(async () => {
+					if (await writeCompiledTS(file, target)) emitted.push(path.relative(outDir, target));
+					else await fs.rm(target, { force: true });
+				});
 			}
 		}
 	}
 
+	for (let i = 0; i < jobs.length; i += 8) {
+		await Promise.all(jobs.slice(i, i + 8).map(job => job()));
+	}
+
 	if (mode === 'full') {
-		await writeCompiledTS(path.join(FRAMEWORK_ROOT, 'cli', 'lithe.ts'), path.join(outDir, 'cli', 'lithe.js'), true);
-		emitted.push('cli/lithe.js');
+		const target = path.join(outDir, 'cli', 'lithe.js');
+		if (await writeCompiledTS(path.join(FRAMEWORK_ROOT, 'cli', 'lithe.ts'), target, true)) emitted.push('cli/lithe.js');
+		else await fs.rm(target, { force: true });
 	}
 
 	await fs.mkdir(path.join(outDir, 'types'), { recursive: true });

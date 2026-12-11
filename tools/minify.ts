@@ -1,5 +1,3 @@
-import { tokenizeJavaScript } from '../src/compiler/parser.ts';
-
 function skipQuoted(code, i) {
 	const q = code[i++];
 	while (i < code.length) {
@@ -149,20 +147,104 @@ function needsSpace(a, b) {
 	return false;
 }
 
+const PUNCTUATORS = [
+	'>>>=', '<<=', '>>=', '===', '!==', '**=', '&&=', '||=', '??=',
+	'>>>', '<<', '>>', '=>', '==', '!=', '<=', '>=', '++', '--', '&&',
+	'||', '??', '?.', '**', '+=', '-=', '*=', '/=', '%=', '&=', '|=',
+	'^=', '...', '::', '?.', '??', '??=', '?.'
+];
+
+function readStringLike(code, i) {
+	const quote = code[i];
+	let j = i + 1;
+	while (j < code.length) {
+		if (code[j] === '\\') { j += 2; continue; }
+		if (code[j] === quote) return j + 1;
+		j++;
+	}
+	return j;
+}
+
+function readTemplate(code, i) {
+	let j = i + 1;
+	let depth = 0;
+	while (j < code.length) {
+		if (code[j] === '\\') { j += 2; continue; }
+		if (code[j] === '`' && depth === 0) return j + 1;
+		if (code[j] === '$' && code[j + 1] === '{') { depth++; j += 2; continue; }
+		if (code[j] === '}' && depth) { depth--; j++; continue; }
+		j++;
+	}
+	return j;
+}
+
+function readRegex(code, i) {
+	let j = i + 1;
+	let cls = false;
+	while (j < code.length) {
+		if (code[j] === '\\') { j += 2; continue; }
+		if (code[j] === '[') cls = true;
+		else if (code[j] === ']') cls = false;
+		else if (code[j] === '/' && !cls) {
+			j++;
+			while (/[A-Za-z]/.test(code[j] || '')) j++;
+			return j;
+		}
+		j++;
+	}
+	return j;
+}
+
+function tinyTokenizeJS(code) {
+	const tokens = [];
+	let i = 0;
+	while (i < code.length) {
+		const c = code[i];
+		if (/\s/.test(c)) { i++; continue; }
+		if (c === '/' && code[i + 1] === '/') { while (i < code.length && code[i] !== '\n') i++; continue; }
+		if (c === '/' && code[i + 1] === '*') { while (i < code.length && !(code[i] === '*' && code[i + 1] === '/')) i++; i += 2; continue; }
+		if (c === '/' && /[\w\)$\]}'"'`]/.test(code[i - 1] || '') === false && code[i + 1] !== '/' && code[i + 1] !== '*') {
+			const end = readRegex(code, i);
+			tokens.push({ value: code.slice(i, end), start: i, end });
+			i = end;
+			continue;
+		}
+		const start = i;
+		if (c === '"' || c === "'") { i = readStringLike(code, i); tokens.push({ value: code.slice(start, i), start, end: i }); continue; }
+		if (c === '`') { i = readTemplate(code, i); tokens.push({ value: code.slice(start, i), start, end: i }); continue; }
+		if (/[A-Za-z_$]/.test(c)) { i++; while (/[A-Za-z0-9_$]/.test(code[i] || '')) i++; tokens.push({ value: code.slice(start, i), start, end: i }); continue; }
+		if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(code[i + 1] || ''))) {
+			let j = i + 1;
+			while (/[0-9A-Fa-fxXoObBeEn]/.test(code[j] || '')) j++;
+			if (code[j] === '.' && /[0-9]/.test(code[j + 1] || '')) {
+				let k = j + 1;
+				while (/[0-9]/.test(code[k] || '')) k++;
+				i = k;
+				tokens.push({ value: code.slice(start, i), start, end: i });
+				continue;
+			}
+			i = j;
+			tokens.push({ value: code.slice(start, i), start, end: i });
+			continue;
+		}
+		let punct = null;
+		for (const candidate of PUNCTUATORS) {
+			if (code.startsWith(candidate, i)) { punct = candidate; break; }
+		}
+		if (punct) { i += punct.length; tokens.push({ value: punct, start, end: i }); continue; }
+		if (c) { i++; tokens.push({ value: c, start, end: i }); }
+	}
+	return tokens;
+}
+
 export function minifyJS(code) {
-	const tokens = tokenizeJavaScript(code);
+	const tokens = tinyTokenizeJS(code);
 	if (!tokens.length) return '';
 	let out = '', prev = null;
 	for (const token of tokens) {
 		if (prev) {
 			const gap = code.slice(prev.end, token.start);
 			const lineBreak = /[\r\n]/.test(gap);
-			// A source line break may be the only statement separator present
-			// (JavaScript's ASI). Collapsing it away can silently join two
-			// statements into one (e.g. `let a = 1\nlet b = 2` -> a syntax
-			// error, or `a\n++b` -> a different program). Without a full ASI
-			// implementation, always keep line breaks as real newlines; only
-			// space-only gaps are collapsed/removed for token-adjacency safety.
 			if (lineBreak) out += '\n';
 			else if (needsSpace(prev.value, token.value)) out += ' ';
 		}

@@ -46,7 +46,8 @@ const [ProjectStoreProvider, useProjectStore] = createContextStore<ProjectState 
 
 		removeTask(id: string) {
 			set(s => {
-				s.tasks = s.tasks.filter(t => t.id !== id);
+				const index = s.tasks.findIndex(t => t.id === id);
+				if (index >= 0) s.tasks.splice(index, 1);
 			});
 		}
 	})),
