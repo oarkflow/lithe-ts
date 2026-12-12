@@ -153,6 +153,21 @@ const PUNCTUATORS = [
 	'||', '??', '?.', '**', '+=', '-=', '*=', '/=', '%=', '&=', '|=',
 	'^=', '...', '::', '?.', '??', '??=', '?.'
 ];
+const RESTRICTED_LINE_TERMINATORS = new Set(['return', 'break', 'continue', 'yield', 'async', '++', '--']);
+const LINE_CLOSERS = new Set(['}', ')', ']', ';', ',']);
+const LINE_OPERATORS = new Set([
+	'=', '=>', '+', '-', '*', '/', '%', '**', '&', '|', '^', '~', '!', '?', '?.',
+	'==', '===', '!=', '!==', '<', '>', '<=', '>=', '<<', '>>', '>>>',
+	'&&', '||', '??', '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=',
+	'&&=', '||=', '??=', '<<=', '>>=', '>>>=', '**=', 'in', 'instanceof'
+]);
+const ASI_CONTINUATIONS = new Set(['in', 'instanceof', 'of', 'else', 'catch', 'finally']);
+const JS_KEYWORDS = new Set([
+	'break', 'case', 'catch', 'class', 'const', 'continue', 'debugger', 'default', 'delete',
+	'do', 'else', 'export', 'extends', 'finally', 'for', 'function', 'if', 'import', 'in',
+	'instanceof', 'let', 'new', 'return', 'switch', 'throw', 'try',
+	'typeof', 'var', 'void', 'while', 'with', 'yield', 'await', 'true', 'false', 'null'
+]);
 
 function readStringLike(code, i) {
 	const quote = code[i];
@@ -287,11 +302,44 @@ export function minifyJS(code) {
 		if (prev) {
 			const gap = code.slice(prev.end, token.start);
 			const lineBreak = /[\r\n]/.test(gap);
-			if (lineBreak) out += '\n';
-			else if (needsSpace(prev.value, token.value)) out += ' ';
+			if (lineBreak && !canRemoveLineBreak(prev.value, token.value)) {
+				if (needsASISemicolon(prev.value, token.value)) out += ';';
+				else out += '\n';
+			} else if (needsSpace(prev.value, token.value)) out += ' ';
 		}
 		out += token.value;
 		prev = token;
 	}
 	return out.trim() + '\n';
+}
+
+function canRemoveLineBreak(previous, next) {
+	// Closing delimiters also terminate restricted statements with no value or
+	// label, and terminate postfix expressions without changing their parse.
+	if (LINE_CLOSERS.has(next)) return true;
+	// Do not cross JavaScript's restricted productions or postfix/prefix
+	// boundaries; in these positions the line terminator changes the parse.
+	if (RESTRICTED_LINE_TERMINATORS.has(previous)) return false;
+	if (next === '++' || next === '--') return false;
+	if (LINE_OPERATORS.has(previous) || LINE_OPERATORS.has(next)) return true;
+
+	// These delimiters prove the break is formatting: a statement separator,
+	// an open argument/body/list, or a closing delimiter. For other pairs we
+	// retain the original line terminator because it may be required by ASI.
+	if ([';', '{', '(', '[', ',', ':'].includes(previous)) return true;
+	if (['{', '(', '[', '.', '?.'].includes(next)) return true;
+	if (previous === '}' && ['else', 'catch', 'finally'].includes(next)) return true;
+	return false;
+}
+
+function needsASISemicolon(previous, next) {
+	if (RESTRICTED_LINE_TERMINATORS.has(previous)) return false;
+	if (next === '++' || next === '--') return false;
+	if (!IDENT.test(next) || ASI_CONTINUATIONS.has(next)) return false;
+	if (previous === ')') return false; // could be a control-statement header
+	const endsExpression = IDENT.test(previous) && !JS_KEYWORDS.has(previous)
+		|| /^(?:\d|['"`])/.test(previous)
+		|| [']', '}'].includes(previous)
+		|| previous === '++' || previous === '--';
+	return endsExpression;
 }

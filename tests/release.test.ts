@@ -24,6 +24,11 @@ test('JavaScript minifier keeps spaced division after a closing parenthesis', ()
   assert.equal(minifyJS('const seconds = (now - last) / 1000;'), 'const seconds=(now-last)/1000;\n');
 });
 
+test('JavaScript minifier joins formatting newlines and inserts ASI semicolons when needed', () => {
+  assert.equal(minifyJS('const a = 1;\nconst b = 2;\n'), 'const a=1;const b=2;\n');
+  assert.equal(minifyJS('const a = 1\nconst b = 2'), 'const a=1;const b=2\n');
+});
+
 async function tempProject(prefix='lithe-release-') {
   const root=await fs.mkdtemp(path.join(os.tmpdir(),prefix));
   await fs.mkdir(path.join(root,'src'),{recursive:true});
@@ -53,18 +58,12 @@ test('core library build emits only reactive DOM package surface', async () => {
     assert.equal(result.files.some(x=>x.startsWith('src/compiler/')),false);
     assert.equal(result.files.some(x=>x.startsWith('src/plugins/')),false);
     assert.equal(result.files.some(x=>x.startsWith('examples/')),false);
-    // The raw-byte budget has headroom above the original threshold for two
-    // reasons: (1) the minifier no longer joins statements across original
-    // line breaks (see tools/minify.ts) — doing so relied on a fixed
-    // allowlist of ASI keywords and silently produced invalid/incorrect
-    // output for any other semicolon-less statement boundary; preserved
-    // newlines are whitespace gzip removes almost for free. (2) real
-    // hydration support was added for For/Index/Portal/Island (claiming
-    // SSR DOM instead of falling back to a full client remount) and array
-    // mutator methods (push/splice/etc) on state() now batch their
-    // notifications, both real functionality, not bloat. The
-    // network-relevant gzip budget is unchanged and still comfortably
-    // enforced below.
+    // The raw-byte budget has headroom for real runtime features: hydration
+    // support was added for For/Index/Portal/Island (claiming SSR DOM instead
+    // of falling back to a full client remount), and array mutator methods
+    // on state() now batch their notifications. The minifier compacts safe
+    // formatting breaks while preserving line terminators that affect ASI.
+    // The network-relevant gzip budget is unchanged and still enforced below.
     // Bumped from 100_000: the <For> keyed-diff loop reading each row's
     // array element once instead of up to four times, and native elements
     // with multiple reactive attributes sharing one effect instead of one

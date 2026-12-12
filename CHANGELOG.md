@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.13
+
+- Remove formatting-only line breaks from minified JavaScript output while preserving automatic semicolon insertion semantics.
+
 ## 1.1.12
 
 - Default CLI production builds to grouped, minified ESM chunks; sibling lazy modules share a feature chunk.
