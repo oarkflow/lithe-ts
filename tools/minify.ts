@@ -167,12 +167,13 @@ function readStringLike(code, i) {
 
 function readTemplate(code, i) {
 	let j = i + 1;
-	let depth = 0;
 	while (j < code.length) {
 		if (code[j] === '\\') { j += 2; continue; }
-		if (code[j] === '`' && depth === 0) return j + 1;
-		if (code[j] === '$' && code[j + 1] === '{') { depth++; j += 2; continue; }
-		if (code[j] === '}' && depth) { depth--; j++; continue; }
+		if (code[j] === '`') return j + 1;
+		if (code[j] === '$' && code[j + 1] === '{') {
+			j = readTemplateExpression(code, j + 2);
+			continue;
+		}
 		j++;
 	}
 	return j;
@@ -195,6 +196,47 @@ function readRegex(code, i) {
 	return j;
 }
 
+function readTemplateExpression(code, i) {
+	let depth = 1;
+	while (i < code.length && depth) {
+		const c = code[i];
+		if (c === '"' || c === "'") { i = readStringLike(code, i); continue; }
+		if (c === '`') { i = readTemplate(code, i); continue; }
+		if (c === '/' && code[i + 1] === '/') {
+			while (i < code.length && code[i] !== '\n') i++;
+			continue;
+		}
+		if (c === '/' && code[i + 1] === '*') {
+			i += 2;
+			while (i < code.length && !(code[i] === '*' && code[i + 1] === '/')) i++;
+			i = Math.min(code.length, i + 2);
+			continue;
+		}
+		if (c === '/' && canStartRegex(code, i) && code[i + 1] !== '/' && code[i + 1] !== '*') {
+			i = readRegex(code, i);
+			continue;
+		}
+		if (c === '{') depth++;
+		else if (c === '}' && --depth === 0) return i + 1;
+		i++;
+	}
+	return i;
+}
+
+function canStartRegex(code, index) {
+	let p = index - 1;
+	while (p >= 0 && /\s/.test(code[p])) p--;
+	const previous = code[p] || '';
+	if (/[A-Za-z0-9_$]/.test(previous)) {
+		let start = p;
+		while (start >= 0 && /[A-Za-z0-9_$]/.test(code[start])) start--;
+		return new Set(['return', 'throw', 'case', 'delete', 'void', 'typeof', 'instanceof', 'in', 'of', 'await', 'yield', 'else', 'do']).has(code.slice(start + 1, p + 1));
+	}
+	if (/[)\]}]/.test(previous) || previous === "'" || previous === '"' || previous === String.fromCharCode(96)) return false;
+	if ((previous === '+' || previous === '-') && code[p - 1] === previous) return false;
+	return true;
+}
+
 function tinyTokenizeJS(code) {
 	const tokens = [];
 	let i = 0;
@@ -203,7 +245,7 @@ function tinyTokenizeJS(code) {
 		if (/\s/.test(c)) { i++; continue; }
 		if (c === '/' && code[i + 1] === '/') { while (i < code.length && code[i] !== '\n') i++; continue; }
 		if (c === '/' && code[i + 1] === '*') { while (i < code.length && !(code[i] === '*' && code[i + 1] === '/')) i++; i += 2; continue; }
-		if (c === '/' && /[\w\)$\]}'"'`]/.test(code[i - 1] || '') === false && code[i + 1] !== '/' && code[i + 1] !== '*') {
+		if (c === '/' && canStartRegex(code, i) && code[i + 1] !== '/' && code[i + 1] !== '*') {
 			const end = readRegex(code, i);
 			tokens.push({ value: code.slice(i, end), start: i, end });
 			i = end;
@@ -215,7 +257,7 @@ function tinyTokenizeJS(code) {
 		if (/[A-Za-z_$]/.test(c)) { i++; while (/[A-Za-z0-9_$]/.test(code[i] || '')) i++; tokens.push({ value: code.slice(start, i), start, end: i }); continue; }
 		if (/[0-9]/.test(c) || (c === '.' && /[0-9]/.test(code[i + 1] || ''))) {
 			let j = i + 1;
-			while (/[0-9A-Fa-fxXoObBeEn]/.test(code[j] || '')) j++;
+			while (/[0-9A-Fa-fxXoObBeEn_]/.test(code[j] || '')) j++;
 			if (code[j] === '.' && /[0-9]/.test(code[j + 1] || '')) {
 				let k = j + 1;
 				while (/[0-9]/.test(code[k] || '')) k++;

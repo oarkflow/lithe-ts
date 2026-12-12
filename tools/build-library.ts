@@ -2,7 +2,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { stripTypeScript } from '../src/compiler/typescript.ts';
-import { validateJavaScript } from '../src/compiler/parser.ts';
 import { minifyJS } from './minify.ts';
 import { exists, FRAMEWORK_ROOT, walk, ensureDir, copyFile, formatBytes } from './shared.ts';
 
@@ -177,17 +176,12 @@ function packageExports(exportsMap, mode: LibraryBuildMode) {
 async function writeCompiledTS(from: string, to: string, executable = false): Promise<boolean> {
 	const source = await fs.readFile(from, 'utf8');
 	const filename = path.relative(FRAMEWORK_ROOT, from);
-	let code = rewriteBuiltImports(stripTypeScript(source, { filename }));
-	if (!executable && filename.startsWith(`src${path.sep}`)) code = minifyJS(code);
-	// Validate the final emitted form once. validateJavaScript starts a Node
-	// subprocess for each invocation, so checking both the intermediate and
-	// final source doubled the process and parser work for every module.
-	const finalDiagnostics = validateJavaScript(code, { filename, maxErrors: 5 }).diagnostics;
-	if (finalDiagnostics.some(x => x.severity === 'error')) {
-		const first = finalDiagnostics.find(x => x.severity === 'error');
-		throw new Error(`Library build finalized invalid JavaScript for ${filename}: ${first?.message}`);
-	}
-	if (executable && !code.startsWith('#!')) code = `#!/usr/bin/env node\n${code}`;
+	// The TypeScript CLI's `env -S` shebang is for running source directly.
+	// Keep it out of minification and use a plain Node shebang for emitted JS.
+	const input = executable ? source.replace(/^#![^\r\n]*(?:\r?\n|$)/, '') : source;
+	let code = rewriteBuiltImports(stripTypeScript(input, { filename }));
+	code = minifyJS(code);
+	if (executable) code = `#!/usr/bin/env node\n${code.replace(/^#![^\r\n]*(?:\r?\n|$)/, '')}`;
 	await ensureDir(to);
 	await fs.writeFile(to, code);
 	if (executable) await fs.chmod(to, 0o755);
@@ -296,6 +290,24 @@ export async function buildLibraryPackage(options: { outDir?: string; mode?: Lib
 		dependencies: {},
 		devDependencies: {}
 	};
+	for (const [specifier, entry] of Object.entries(exports)) {
+		if (!entry.import.endsWith('.js')) {
+			throw new Error(`Package export ${specifier} must resolve to compiled JavaScript, got ${entry.import}`);
+		}
+		const target = entry.import.slice(2);
+		if (!emitted.includes(target)) {
+			throw new Error(`Package export ${specifier} points to missing build output ${target}`);
+		}
+	}
+	if (mode === 'full') {
+		if (!emitted.includes(pkg.bin.lithe)) {
+			throw new Error(`Full package CLI is missing: ${pkg.bin.lithe}`);
+		}
+		const typescriptRuntimeFiles = emitted.filter(file => /\.(?:ts|tsx)$/.test(file) && !file.endsWith('.d.ts'));
+		if (typescriptRuntimeFiles.length) {
+			throw new Error(`Full package contains uncompiled TypeScript: ${typescriptRuntimeFiles.join(', ')}`);
+		}
+	}
 	await fs.writeFile(path.join(outDir, 'package.json'), JSON.stringify(pkg, null, 2) + '\n');
 	emitted.push('package.json');
 

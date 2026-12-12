@@ -29,6 +29,7 @@ import {
 	transformCSSModule,
 	transformScopedCSS,
 	removeUnusedNamedImports,
+	minifyCSS,
 	treeShakeCSS,
 	collectCSSClassNames
 } from './css.ts';
@@ -344,13 +345,25 @@ async function emitChunksBundle(out, entryModules, moduleGraph, minify = true, a
 	}
 
 	const chunkFiles = {};
-	const chunkModules = new Map();
 	const dynamicChunkBases = new Map();
+	const dynamicGroups = new Map();
 
 	for (const dynamicTarget of dynamicTargets) {
-		let baseName = path.posix.basename(dynamicTarget, '.js');
-		baseName = baseName.replace(/^src_components_|^src_views_|^src_/, '');
-		dynamicChunkBases.set(dynamicTarget, baseName);
+		// Sibling lazy modules are usually one feature or route. Bundle them
+		// together so many small imports do not become many tiny requests.
+		const groupKey = path.posix.dirname(dynamicTarget);
+		let group = dynamicGroups.get(groupKey);
+		if (!group) {
+			group = { targets: new Set(), modules: new Set() };
+			dynamicGroups.set(groupKey, group);
+		}
+		group.targets.add(dynamicTarget);
+		let baseName = groupKey.startsWith('src/')
+			? path.posix.relative('src', groupKey).replace(/\//g, '-')
+			: path.posix.basename(groupKey);
+		if (!baseName || baseName === '.') baseName = path.posix.basename(dynamicTarget, '.js');
+		baseName = baseName.replace(/^components-|^views-|^src_/, '');
+		dynamicChunkBases.set(groupKey, baseName || 'chunk');
 
 		const chunkSet = new Set([dynamicTarget]);
 		const dq = [dynamicTarget];
@@ -365,7 +378,7 @@ async function emitChunksBundle(out, entryModules, moduleGraph, minify = true, a
 				}
 			}
 		}
-		chunkModules.set(dynamicTarget, chunkSet);
+		for (const key of chunkSet) group.modules.add(key);
 	}
 
 	async function getModuleBundleCode(key) {
@@ -376,9 +389,9 @@ async function emitChunksBundle(out, entryModules, moduleGraph, minify = true, a
 	}
 
 	const emittedChunkFiles = [];
-	for (const [dynamicTarget, modSet] of chunkModules.entries()) {
+	for (const [groupKey, group] of dynamicGroups.entries()) {
 		const modulesCode = [];
-		for (const key of modSet) {
+		for (const key of group.modules) {
 			const body = await getModuleBundleCode(key);
 			if (body) {
 				modulesCode.push(`__litheModules[${JSON.stringify(key)}]=function(__litheRequire,__litheExports,__litheImport){${body}};`);
@@ -386,7 +399,7 @@ async function emitChunksBundle(out, entryModules, moduleGraph, minify = true, a
 		}
 		const chunkCode = `const __litheModules=globalThis.__litheModules=(globalThis.__litheModules||{});\n${modulesCode.join('\n')}\n`;
 		const finalChunkCode = minify ? minifyJS(chunkCode) : chunkCode;
-		const baseName = dynamicChunkBases.get(dynamicTarget) || 'chunk';
+		const baseName = dynamicChunkBases.get(groupKey) || 'chunk';
 		let chunkName = `assets/${baseName}.js`;
 		if (assetVersion) {
 			const hash = crypto.createHash('sha256').update(finalChunkCode).digest('hex').slice(0, 8);
@@ -395,7 +408,7 @@ async function emitChunksBundle(out, entryModules, moduleGraph, minify = true, a
 		const dest = path.join(out, chunkName);
 		await ensureDir(dest);
 		await fs.writeFile(dest, finalChunkCode);
-		chunkFiles[dynamicTarget] = chunkName;
+		for (const dynamicTarget of group.targets) chunkFiles[dynamicTarget] = chunkName;
 		emittedChunkFiles.push(chunkName);
 	}
 
@@ -603,7 +616,7 @@ async function buildProjectInto(projectDir, options = {}) {
 	const sourceMaps = options.sourceMaps ?? config.sourceMaps ?? false;
 	const minify = options.minify ?? config.minify ?? true;
 	const dce = options.dce ?? config.dce ?? true;
-	const bundle = options.bundle ?? config.bundle ?? 'none';
+	const bundle = options.bundle ?? config.bundle ?? options.defaultBundle ?? 'none';
 	const assetVersion = options.assetVersion ?? config.assetVersion ?? false;
 	if (bundle !== 'chunks' && bundle !== 'single' && bundle !== 'none') {
 		throw new TypeError(`Unsupported bundle mode: ${bundle}. Use "chunks", "single", or "none".`);
@@ -989,6 +1002,7 @@ async function buildProjectInto(projectDir, options = {}) {
 			const { css: shaken } = treeShakeCSS(finalCSS, usedClasses);
 			finalCSS = shaken;
 		}
+		if (minify) finalCSS = minifyCSS(finalCSS);
 		await fs.writeFile(path.join(out, 'lithe.css'), finalCSS);
 		if (bundle !== 'single') {
 			for (const htmlFile of (await walk(out)).filter(f => f.endsWith('.html'))) {
@@ -1152,30 +1166,42 @@ export async function buildProject(projectDir, options = {}) {
 	const out = path.resolve(root, options.outDir || 'dist');
 	const suffix = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
 	const staging = `${out}.lithe-staging-${suffix}`;
-	const backup = `${out}.lithe-backup-${suffix}`;
-	let movedPrevious = false;
 	try {
 		const result = await buildProjectInto(root, { ...options, outDir: staging });
 		if (await exists(out)) {
-			await fs.rename(out, backup);
-			movedPrevious = true;
-		}
-		try {
-			await fs.rename(staging, out);
-		} catch (error) {
-			if (movedPrevious) {
-				await fs.rename(backup, out);
-				movedPrevious = false;
+			// Keep the output directory's inode stable. A server launched with
+			// `php -S ... -t public` can retain the directory as its working
+			// directory; renaming `public` away leaves that process serving a
+			// path that no longer exists even though a replacement is installed
+			// moments later. The complete build is already staged, so publish its
+			// files atomically one at a time and prune stale files afterward.
+			const stagedFiles = await walk(staging);
+			const next = new Set(stagedFiles.map(file => path.relative(staging, file)));
+			for (const file of stagedFiles) {
+				const rel = path.relative(staging, file);
+				const dest = path.join(out, rel);
+				await ensureDir(dest);
+				await fs.rename(file, dest);
 			}
-			throw error;
+			for (const file of await walk(out)) {
+				if (!next.has(path.relative(out, file))) await fs.rm(file, { force: true });
+			}
+			const prune = async dir => {
+				for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+					if (!entry.isDirectory()) continue;
+					const child = path.join(dir, entry.name);
+					await prune(child);
+					if ((await fs.readdir(child)).length === 0) await fs.rmdir(child);
+				}
+			};
+			await prune(out);
+			await fs.rm(staging, { recursive: true, force: true });
+		} else {
+			await fs.rename(staging, out);
 		}
-		if (movedPrevious) await fs.rm(backup, { recursive: true, force: true });
 		return { ...result, out };
 	} catch (error) {
 		await fs.rm(staging, { recursive: true, force: true });
-		if (movedPrevious && !(await exists(out)) && await exists(backup)) {
-			await fs.rename(backup, out);
-		}
 		throw error;
 	}
 }

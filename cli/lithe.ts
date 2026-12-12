@@ -42,7 +42,7 @@ try {
 				console.log(`⚡ ${msg}`);
 			}
 		};
-		const result = await buildProject(arg, { outDir: flags.out, bundle: flags.bundle, onProgress: reportProgress });
+		const result = await buildProject(arg, { outDir: flags.out, bundle: flags.bundle, defaultBundle: 'chunks', onProgress: reportProgress });
 		const elapsed = ((performance.now() - startTime) / 1000).toFixed(2);
 		if (isTTY) process.stdout.write('\r\x1b[K');
 		console.log(`✔ Built ${result.manifest.files.length} files (${formatBytes(result.manifest.bytes)}) in ${elapsed}s -> ${result.out}`);
@@ -58,7 +58,7 @@ try {
 	else if (command === 'doctor') { const r = await doctorProject(arg, { build: flags.build !== 'false' }); for (const c of r.checks) console.log(`[${c.status.toUpperCase()}] ${c.name}: ${c.detail}`); console.log(`${r.checks.length} doctor check(s); ${r.ok ? 'healthy' : 'attention required'}.`); if (!r.ok) process.exitCode = 1; }
 	else if (command === 'image') { const r = await inspectImage(path.resolve(arg)); console.log(JSON.stringify(r, null, 2)); }
 	else {
-		console.log(`Lithe zero-dependency CLI\n\nCommands:\n  lithe dev <project> [--port=3000]\n  lithe build <project>\n  lithe preview <project> [--port=4173]\n  lithe check <project>\n  lithe analyze <project>\n  lithe create <directory>
+		console.log(`Lithe zero-dependency CLI\n\nCommands:\n  lithe dev <project> [--port=3000]\n  lithe build <project> [--bundle=chunks|single|none]\n  lithe preview <project> [--port=4173]\n  lithe check <project>\n  lithe analyze <project>\n  lithe create <directory>
   lithe prerender <project> [--out=dist]
   lithe types <project> [--out=lithe.generated.d.ts]
   lithe typecheck <project>

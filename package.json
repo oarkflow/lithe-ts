@@ -1,7 +1,7 @@
 {
 	"name": "@oarkflow/lithe",
-	"version": "1.1.8",
-	"private": false,
+	"version": "1.1.12",
+	"private": true,
 	"type": "module",
 	"description": "Lithe v1.1: a zero-dependency TypeScript-first compiler, fine-grained frontend/full-stack framework built on browser APIs and Node.js built-ins.",
 	"license": "MIT",
@@ -69,8 +69,8 @@
 		"validate:demo": "node --experimental-strip-types --trace-warnings cli/lithe.ts typecheck examples/todo && node --experimental-strip-types --trace-warnings cli/lithe.ts check examples/todo && node --experimental-strip-types --trace-warnings cli/lithe.ts build examples/todo",
 		"sourcecheck": "node --experimental-strip-types --trace-warnings cli/lithe.ts sourcecheck .",
 		"check:framework": "node --experimental-strip-types --trace-warnings cli/lithe.ts check .",
-		"pack:npm": "npm run build:full && npm pack ./dist/lithe-package-full",
-		"publish:npm": "npm run validate:lib && npm publish ./dist/lithe-package-full --access public"
+		"pack:npm": "npm run validate:lib && npm run build:full && npm pack ./dist/lithe-package-full --dry-run",
+		"publish:npm": "npm run validate:lib && npm run build:full && npm publish ./dist/lithe-package-full --access public"
 	},
 	"dependencies": { },
 	"devDependencies": { },

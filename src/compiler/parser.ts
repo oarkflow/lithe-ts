@@ -47,25 +47,57 @@ function readString(source, i, quote) {
 	return j;
 }
 function readTemplate(source, i) {
-	let j = i + 1,
-		depth = 0;
-	for (; j < source.length; j++) {
+	let j = i + 1;
+	for (; j < source.length;) {
 		if (source[j] === '\\') {
-			j++;
+			j += 2;
 			continue;
 		}
-		if (source[j] === '`' && depth === 0) {
-			j++;
-			break;
-		}
+		if (source[j] === '`') return j + 1;
 		if (source[j] === '$' && source[j + 1] === '{') {
-			depth++;
-			j++;
+			j = readTemplateExpression(source, j + 2);
 			continue;
 		}
-		if (source[j] === '}' && depth) depth--;
+		j++;
 	}
 	return j;
+}
+function regexCanStart(source, index) {
+	let p = index - 1;
+	while (p >= 0 && /\s/.test(source[p])) p--;
+	if (p < 0) return true;
+	const c = source[p];
+	if (/[A-Za-z0-9_$]/.test(c)) {
+		let start = p;
+		while (start >= 0 && /[A-Za-z0-9_$]/.test(source[start])) start--;
+		return new Set(['return', 'throw', 'case', 'delete', 'void', 'typeof', 'instanceof', 'in', 'of', 'await', 'yield', 'else', 'do']).has(source.slice(start + 1, p + 1));
+	}
+	if (/[)\]}]/.test(c) || c === "'" || c === '"' || c === '`') return false;
+	if ((c === '+' || c === '-') && source[p - 1] === c) return false;
+	return true;
+}
+function readTemplateExpression(source, i) {
+	let depth = 1;
+	while (i < source.length && depth) {
+		const c = source[i];
+		if (c === '"' || c === "'") { i = readString(source, i, c); continue; }
+		if (c === '`') { i = readTemplate(source, i); continue; }
+		if (c === '/' && source[i + 1] === '/') {
+			while (i < source.length && source[i] !== '\n') i++;
+			continue;
+		}
+		if (c === '/' && source[i + 1] === '*') {
+			i += 2;
+			while (i < source.length && !(source[i] === '*' && source[i + 1] === '/')) i++;
+			i = Math.min(source.length, i + 2);
+			continue;
+		}
+		if (c === '/' && source[i + 1] !== '=' && regexCanStart(source, i)) { i = readRegex(source, i); continue; }
+		if (c === '{') depth++;
+		else if (c === '}' && --depth === 0) return i + 1;
+		i++;
+	}
+	return i;
 }
 function readRegex(source, i) {
 	let j = i + 1,
@@ -200,7 +232,7 @@ function diagnosticFrom(stderr, filename) {
 		engine: 'v8'
 	};
 }
-function statementEndIndex(source, start) {
+function statementEndIndex(source, start, opaqueEnds) {
 	let par = 0,
 		brace = 0,
 		bracket = 0,
@@ -208,6 +240,11 @@ function statementEndIndex(source, start) {
 		escaped = false;
 	for (let i = start; i < source.length; i++) {
 		const c = source[i];
+		const opaqueEnd = opaqueEnds.get(i);
+		if (opaqueEnd !== undefined) {
+			i = opaqueEnd - 1;
+			continue;
+		}
 		if (inString) {
 			if (escaped) escaped = false;
 			else if (c === '\\') escaped = true;
@@ -245,43 +282,52 @@ function isStatementBoundary(source, index) {
 	return /[\s;{}()[\]]/.test(prev) || prev === undefined;
 }
 function stripModuleSyntaxForCheck(source) {
+	source = source.replace(/^#![^\r\n]*/, '');
 	let out = '';
 	let index = 0;
-	while (index < source.length) {
-		const keyword = source.slice(index).match(/^(?:import|export)\b/);
-		if (!keyword || !isStatementBoundary(source, index)) {
-			out += source[index];
-			index++;
+	const tokens = tokenizeJavaScript(source);
+	const opaqueEnds = new Map(tokens
+		.filter(token => token.type === 'regex' || token.type === 'template')
+		.map(token => [token.start, token.end]));
+	for (let i = 0; i < tokens.length; i++) {
+		const token = tokens[i];
+		if (token.start < index || token.type !== 'keyword' || (token.value !== 'import' && token.value !== 'export')) continue;
+		if (!isStatementBoundary(source, token.start)) continue;
+		const next = tokens[i + 1];
+		// Dynamic imports and import.meta are expressions, not declarations.
+		if (token.value === 'import' && (next?.value === '(' || next?.value === '.' || next?.value === ':')) continue;
+		if (token.value === 'export' && !['default', '{', '*', 'function', 'class', 'const', 'let', 'var', 'async'].includes(next?.value || '')) continue;
+		if (token.value === 'export' && ['function', 'class', 'const', 'let', 'var', 'async'].includes(next?.value || '')) {
+			out += source.slice(index, token.start) + ' ';
+			index = token.end;
 			continue;
 		}
-		const name = keyword[0];
-		const end = statementEndIndex(source, index + name.length);
-		const stmt = source.slice(index, end);
-		const trimmed = stmt.slice(name.length).trimStart();
-		if (name === 'import') {
+		const end = statementEndIndex(source, token.end, opaqueEnds);
+		const stmt = source.slice(token.start, end);
+		const trimmed = stmt.slice(token.value.length).trimStart();
+		out += source.slice(index, token.start);
+		if (token.value === 'import' || /^default\b/.test(trimmed)) {
 			out += 'void 0;';
-			index = end;
-			continue;
-		}
-		if (/^default\b/.test(trimmed)) {
+		} else if (/^(?:async\s+)?function\b/.test(trimmed) || /^class\b/.test(trimmed) || /^(?:const|let|var)\b/.test(trimmed)) {
+			out += stmt.slice(token.value.length);
+		} else {
 			out += 'void 0;';
-			index = end;
-			continue;
 		}
-		if (/^(?:async\s+)?function\b/.test(trimmed) || /^class\b/.test(trimmed) || /^(?:const|let|var)\b/.test(trimmed)) {
-			out += stmt.slice(name.length);
-			index = end;
-			continue;
-		}
-		if (/^\{/.test(trimmed) || /^\*\b/.test(trimmed)) {
-			out += 'void 0;';
-			index = end;
-			continue;
-		}
-		out += 'void 0;';
 		index = end;
 	}
-	return out;
+	out += source.slice(index);
+	const metaTokens = tokenizeJavaScript(out);
+	const metaSpans = [];
+	for (let i = 0; i + 2 < metaTokens.length; i++) {
+		if (metaTokens[i].value === 'import' && metaTokens[i + 1].value === '.' && metaTokens[i + 2].value === 'meta') {
+			metaSpans.push([metaTokens[i].start, metaTokens[i + 2].end]);
+		}
+	}
+	for (let i = metaSpans.length - 1; i >= 0; i--) {
+		const [start, end] = metaSpans[i];
+		out = out.slice(0, start) + "({url:''})" + out.slice(end);
+	}
+	return out + '\n';
 }
 function checkOnce(source) {
 	const sanitized = stripModuleSyntaxForCheck(source);

@@ -40,25 +40,39 @@ function statementEnd(code: string, start: number): number {
 	return code.length;
 }
 
-function isIdentifierChar(ch: string | undefined): boolean {
-	return !!ch && /[A-Za-z0-9_$]/.test(ch);
-}
-
-function refs(code: string, name: string, start: number, end: number): number {
-	if (!name) return 0;
-	const rest = code.slice(0, start) + '\n' + code.slice(end);
-	if (!rest.includes(name)) return 0;
-	let count = 0;
-	let i = 0;
-	while (i <= rest.length - name.length) {
-		const idx = rest.indexOf(name, i);
-		if (idx < 0) break;
-		const prev = idx > 0 ? rest[idx - 1] : '';
-		const next = rest[idx + name.length] ?? '';
-		if (!isIdentifierChar(prev) && !isIdentifierChar(next)) count++;
-		i = idx + name.length;
+function referenceCounter(code: string) {
+	// Build the identifier index once per tree-shaking pass. The old refs()
+	// copied and rescanned the entire module for every declaration/import. On
+	// large TSX modules with hundreds of declarations, that made the pass
+	// quadratic in source size and could hold a build for minutes.
+	const positions = new Map<string, number[]>();
+	const re = /[A-Za-z_$][\w$]*/g;
+	for (let m; (m = re.exec(code));) {
+		const name = m[0];
+		let list = positions.get(name);
+		if (!list) positions.set(name, list = []);
+		list.push(m.index);
 	}
-	return count;
+	return (name: string, start: number, end: number) => {
+		if (!name) return 0;
+		const list = positions.get(name);
+		if (!list?.length) return 0;
+		let lo = 0, hi = list.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >>> 1;
+			if (list[mid] < start) lo = mid + 1;
+			else hi = mid;
+		}
+		const first = lo;
+		lo = first;
+		hi = list.length;
+		while (lo < hi) {
+			const mid = (lo + hi) >>> 1;
+			if (list[mid] < end) lo = mid + 1;
+			else hi = mid;
+		}
+		return first + list.length - lo;
+	};
 }
 
 function pureInitializer(expr: string): boolean {
@@ -100,6 +114,7 @@ export function treeShakeModule(code: string, usedExports = new Set(['*']), opti
 	while (changed) {
 		changed = false;
 		const edits: Array<{ start: number; end: number; text: string }> = [];
+		const refs = referenceCounter(current);
 
 		// 1. Exported functions (only if not an entry and not wildcard used)
 		if (!isAllUsed) {
@@ -113,7 +128,7 @@ export function treeShakeModule(code: string, usedExports = new Set(['*']), opti
 				if (open < 0) continue;
 				const close = matchBrace(current, open);
 				if (close < 0) continue;
-				if (refs(current, name, m.index, close + 1) === 0) {
+				if (refs(name, m.index, close + 1) === 0) {
 					let end = close + 1;
 					while (current[end] === ';' || current[end] === '\n' || current[end] === ' ') end++;
 					edits.push({ start: m.index, end, text: ';' });
@@ -134,7 +149,7 @@ export function treeShakeModule(code: string, usedExports = new Set(['*']), opti
 				if (open < 0) continue;
 				const close = matchBrace(current, open);
 				if (close < 0) continue;
-				if (refs(current, name, m.index, close + 1) === 0) {
+				if (refs(name, m.index, close + 1) === 0) {
 					let end = close + 1;
 					while (current[end] === ';' || current[end] === '\n' || current[end] === ' ') end++;
 					edits.push({ start: m.index, end, text: ';' });
@@ -152,7 +167,7 @@ export function treeShakeModule(code: string, usedExports = new Set(['*']), opti
 				const end = statementEnd(current, m.index);
 				const eq = current.indexOf('=', m.index);
 				const expr = current.slice(eq + 1, end).replace(/;\s*$/, '');
-				if (refs(current, name, m.index, end) === 0 && pureInitializer(expr)) {
+				if (refs(name, m.index, end) === 0 && pureInitializer(expr)) {
 					let cleanEnd = end;
 					while (current[cleanEnd] === ';' || current[cleanEnd] === '\n' || current[cleanEnd] === ' ') cleanEnd++;
 					edits.push({ start: m.index, end: cleanEnd, text: ';' });
@@ -189,7 +204,7 @@ export function treeShakeModule(code: string, usedExports = new Set(['*']), opti
 			if (open < 0) continue;
 			const close = matchBrace(current, open);
 			if (close < 0) continue;
-			if (refs(current, name, matchStart, close + 1) === 0) {
+			if (refs(name, matchStart, close + 1) === 0) {
 				let end = close + 1;
 				while (current[end] === ';' || current[end] === '\n' || current[end] === ' ') end++;
 				edits.push({ start: matchStart, end, text: ';' });
@@ -207,7 +222,7 @@ export function treeShakeModule(code: string, usedExports = new Set(['*']), opti
 			if (open < 0) continue;
 			const close = matchBrace(current, open);
 			if (close < 0) continue;
-			if (refs(current, name, matchStart, close + 1) === 0) {
+			if (refs(name, matchStart, close + 1) === 0) {
 				let end = close + 1;
 				while (current[end] === ';' || current[end] === '\n' || current[end] === ' ') end++;
 				edits.push({ start: matchStart, end, text: ';' });
@@ -224,7 +239,7 @@ export function treeShakeModule(code: string, usedExports = new Set(['*']), opti
 			const end = statementEnd(current, kwIdx);
 			const eq = current.indexOf('=', kwIdx);
 			const expr = current.slice(eq + 1, end).replace(/;\s*$/, '');
-			if (refs(current, name, matchStart, end) === 0 && pureInitializer(expr)) {
+			if (refs(name, matchStart, end) === 0 && pureInitializer(expr)) {
 				let cleanEnd = end;
 				while (current[cleanEnd] === ';' || current[cleanEnd] === '\n' || current[cleanEnd] === ' ') cleanEnd++;
 				edits.push({ start: matchStart, end: cleanEnd, text: ';' });
@@ -246,7 +261,7 @@ export function treeShakeModule(code: string, usedExports = new Set(['*']), opti
 				const mm = part.match(/^([A-Za-z_$][\w$]*)(?:\s*:\s*([A-Za-z_$][\w$]*))?$/);
 				if (!mm) { keep.push(part); continue; }
 				const localName = mm[2] || mm[1];
-				if (refs(current, localName, matchStart, end) > 0) {
+				if (refs(localName, matchStart, end) > 0) {
 					keep.push(part);
 				}
 			}
@@ -300,13 +315,13 @@ export function treeShakeModule(code: string, usedExports = new Set(['*']), opti
 			let hasActiveNamespace = false;
 
 			if (defaultName) {
-				if (refs(current, defaultName, importIdx, end) > 0) {
+				if (refs(defaultName, importIdx, end) > 0) {
 					hasActiveDefault = true;
 				}
 			}
 
 			if (namespaceName) {
-				if (refs(current, namespaceName, importIdx, end) > 0) {
+				if (refs(namespaceName, importIdx, end) > 0) {
 					hasActiveNamespace = true;
 				}
 			}
@@ -317,7 +332,7 @@ export function treeShakeModule(code: string, usedExports = new Set(['*']), opti
 					const mm = part.match(/^([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?$/);
 					if (!mm) { keepNamed.push(part); continue; }
 					const localName = mm[2] || mm[1];
-					if (refs(current, localName, importIdx, end) > 0) {
+					if (refs(localName, importIdx, end) > 0) {
 						keepNamed.push(part);
 					}
 				}

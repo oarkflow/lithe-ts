@@ -398,7 +398,7 @@ const durableQueue = createPersistentMutationQueue(storage, 'app:mutations', { m
 ### Development and production tooling
 
 - zero-dependency **dev server** with HMR, dependency invalidation, named-signal preservation, and an in-browser error overlay for compile/runtime/hydration errors
-- production **native-ESM chunk graph** (`--bundle=chunks`) or single-file bundle
+- production **native-ESM chunk graph** (default) or single-file bundle
 - reachability pruning, **symbol tree shaking**, **DCE**, and dependency-free minification
 - **event-level lazy chunks**
 - final-transform **source maps**
@@ -459,10 +459,12 @@ All entry points support `import { … } from '@oarkflow/lithe/<name>'` with ful
 
 `lithe` ships a zero-dependency CLI. When developing this repository, invoke it as `node --experimental-strip-types cli/lithe.ts …`; when installed from npm, run it via your package runner (e.g. `npx lithe …`).
 
+Production CLI builds default to compact, minified native-ESM chunks. Choose `--bundle=single` for one JavaScript bundle or `--bundle=none` to keep per-module output. A `bundle` value in `lithe.config.json` can set the project default.
+
 ```text
 lithe dev <project> [--port=3000] [--host=...]
 lithe preview|serve <project> [--port=3000] [--out=dist]
-lithe build <project> [--bundle=chunks|single]
+lithe build <project> [--bundle=chunks|single|none]
 lithe check <project>
 lithe typecheck <project>
 lithe analyze <project>
@@ -524,6 +526,8 @@ Each emits a self-contained, zero-dependency package with compiled JavaScript, p
 ### Publishing
 
 The npm release is the **full, demo-free package** so a single version owns the complete public export map:
+
+The repository root is a private TypeScript source workspace. Only the compiled package in `dist/lithe-package-full` is publishable; its CLI and runtime exports resolve to JavaScript files for Node.js consumers.
 
 ```bash
 npm run pack:npm         # validate + build full, then inspect the publishable tarball

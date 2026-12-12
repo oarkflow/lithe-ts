@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.1.12
+
+- Default CLI production builds to grouped, minified ESM chunks; sibling lazy modules share a feature chunk.
+- Minify emitted CSS while preserving quoted content, selector spacing, and `calc()` operators.
+
+## 1.1.11
+
+- Fix the compiled CLI launcher so npm's executable shim invokes Node correctly on Node 22+.
+
+## 1.1.10
+
+- Publish only the compiled full package: npm entry points now resolve to JavaScript files, including the CLI, so Node does not try to strip TypeScript from `node_modules`.
+- Mark the repository source manifest private to prevent accidentally publishing its TypeScript-only entry points; npm release scripts validate and publish the generated package directory.
+- Handle nested template literals in the minifier and source checker so generated JavaScript stays syntactically valid and module exports are checked correctly.
+
+## 1.1.9
+
+- Reduce tree-shaking time by indexing module identifier references once per pass; large application builds no longer repeatedly rescan full source files.
+- Preserve live dev-server document roots during builds by updating output files in place.
+- Fix JSX loop interpolation snapshots, top-level helper handling in hoisted event chunks, and support for common delegated mouse, focus, touch, drag and clipboard events.
+- Correct regex-literal handling in the source parser so following module exports are sanitized and builds complete.
+- Fix minifier tokenization of spaced division and numeric separators; minify emitted framework, tooling and CLI JavaScript consistently.
+
 ## 1.1.8
 
 - Reduced library build overhead by validating each emitted module once.
@@ -7,6 +30,7 @@
 - Resolve side-effect, CSS module, and scoped CSS imports in the dev server so CSS is not loaded as a JavaScript module.
 
 ## Unreleased
+
 
 ### Server and router input hardening; repeatable browser benchmark samples
 

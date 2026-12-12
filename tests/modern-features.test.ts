@@ -308,6 +308,20 @@ test('devtools disposal releases history and installed global references', () =>
 
 test('delegated events expose the matched element as currentTarget', () => { const listeners = new Map(); let adds = 0; const root = { parentNode: null, addEventListener(type, fn) { adds++; listeners.set(type, fn); }, removeEventListener() { } }; const input = { parentNode: root }; let current; installDelegatedEvents(root, ['change', 'change']); assert.equal(adds, 1); setDelegatedEvent(input, 'onChange', event => { current = event.currentTarget; }); listeners.get('change')({ target: input, cancelBubble: false }); assert.equal(current, input); });
 
+test('arbitrary event prop types work through direct listeners', () => {
+	const element = new EventTarget();
+	let calls = 0;
+	setDelegatedEvent(element, 'onLitheCustomSignal', () => calls++);
+	element.dispatchEvent(new Event('lithecustomsignal'));
+	assert.equal(calls, 1);
+	setDelegatedEvent(element, 'onLitheCustomSignal', () => calls += 2);
+	element.dispatchEvent(new Event('lithecustomsignal'));
+	assert.equal(calls, 3);
+	setDelegatedEvent(element, 'onLitheCustomSignal', null);
+	element.dispatchEvent(new Event('lithecustomsignal'));
+	assert.equal(calls, 3);
+});
+
 test('delegated root listeners follow owner scope disposal', () => {
 	let removed = 0;
 	const root = { parentNode: null, addEventListener() {}, removeEventListener() { removed++; } };

@@ -382,8 +382,8 @@ at this time.
 
 ## Build integrations and output
 
-The CLI can emit native ESM chunks (`--bundle=chunks`) or a single bundle
-(`--bundle=single`). The production pipeline includes reachability pruning,
+The CLI defaults to grouped native ESM chunks. Use `--bundle=single` for one
+bundle or `--bundle=none` to preserve per-module output. The production pipeline includes reachability pruning,
 tree shaking/dead-code removal, minification, source maps, optional event-level
 chunks, server/client boundary checks, and manifests for chunks, routes,
 actions, islands, workers, events, and data. The `analyze` command reports

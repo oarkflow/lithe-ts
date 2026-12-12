@@ -380,3 +380,62 @@ export function treeShakeCSS(cssText: string, usedClasses: Set<string>): { css: 
 
 	return { css: kept.join(''), removed };
 }
+
+/** Compact generated and copied CSS while preserving strings and calc spacing. */
+export function minifyCSS(cssText: string): string {
+	let out = '';
+	let quote: string | null = null;
+	let pendingSpace = false;
+	for (let i = 0; i < cssText.length; i++) {
+		const c = cssText[i];
+		if (quote) {
+			out += c;
+			if (c === '\\' && i + 1 < cssText.length) out += cssText[++i];
+			else if (c === quote) quote = null;
+			continue;
+		}
+		if (c === '"' || c === "'") {
+			if (pendingSpace && out && !/[{:,;]$/.test(out)) out += ' ';
+			pendingSpace = false;
+			quote = c;
+			out += c;
+			continue;
+		}
+		if (c === '/' && cssText[i + 1] === '*') {
+			const end = cssText.indexOf('*/', i + 2);
+			if (end < 0) break;
+			if (cssText[i + 2] === '!') out += cssText.slice(i, end + 2);
+			else pendingSpace = true;
+			i = end + 1;
+			continue;
+		}
+		if (/\s/.test(c)) {
+			pendingSpace = true;
+			continue;
+		}
+		if (c === '}') {
+			out = out.replace(/\s+$/, '').replace(/;$/, '');
+			out += c;
+			pendingSpace = false;
+			continue;
+		}
+		if (c === ':') {
+			// Whitespace before a selector pseudo-class can be a descendant
+			// combinator (`.menu :hover`), so preserve it if it was present.
+			if (pendingSpace && out) out += ' ';
+			out += c;
+			pendingSpace = false;
+			continue;
+		}
+		if ('{;,'.includes(c)) {
+			out = out.replace(/\s+$/, '');
+			out += c;
+			pendingSpace = false;
+			continue;
+		}
+		if (pendingSpace && out && !/[{:,;]$/.test(out)) out += ' ';
+		pendingSpace = false;
+		out += c;
+	}
+	return out.trim();
+}

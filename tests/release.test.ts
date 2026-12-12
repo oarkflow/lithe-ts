@@ -14,6 +14,15 @@ import { compiledTemplate } from '../src/dom/dom.ts';
 import { renderToString } from '../src/server/ssr.ts';
 import { onCorrelation } from '../src/observability/carrier.ts';
 import { createRouter } from '../src/router/router.ts';
+import { minifyJS } from '../tools/minify.ts';
+
+test('JavaScript minifier preserves numeric separators in emitted literals', () => {
+  assert.equal(minifyJS('const ttl = 60_000;'), 'const ttl=60_000;\n');
+});
+
+test('JavaScript minifier keeps spaced division after a closing parenthesis', () => {
+  assert.equal(minifyJS('const seconds = (now - last) / 1000;'), 'const seconds=(now-last)/1000;\n');
+});
 
 async function tempProject(prefix='lithe-release-') {
   const root=await fs.mkdtemp(path.join(os.tmpdir(),prefix));
@@ -171,6 +180,7 @@ test('full library build emits CLI and tooling without examples', async () => {
   try {
     const result=await buildLibraryPackage({outDir:out,mode:'full'});
     assert.ok(result.files.includes('cli/lithe.js'));
+    assert.equal(result.files.some(file => !file.endsWith('.d.ts') && /\.(?:ts|tsx|jsx|map)$/.test(file)), false, 'published implementation must contain compiled JavaScript only');
     assert.ok(result.files.includes('tools/build.js'));
     assert.ok(result.files.includes('src/compiler/jsx.js'));
     assert.ok(result.files.includes('src/plugins/vite.js'));

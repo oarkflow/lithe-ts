@@ -257,7 +257,12 @@ function directNativeTemplate(raw, name) {
                 attributes.push(`[${JSON.stringify(match[1])},(${transformed})]`);
             } else {
                 const id = bindings.length;
-                bindings.push(isFunctionExpression(content) ? `(${transformed})` : `()=>(${transformed})`);
+                // Snapshot ordinary expressions when the element is created.
+                // A closure over a mutable loop variable makes every element
+                // in a generated list observe the variable's final value.
+                // Capturing the evaluated value still preserves signal and
+                // object identity, while explicit functions remain reactive.
+                bindings.push(isFunctionExpression(content) ? `(${transformed})` : `((__litheValue)=>()=>__litheValue)(${transformed})`);
                 html += `<!--l:${id}-->`;
             }
         }
@@ -473,7 +478,14 @@ function moduleImportBindings(source) {
 }
 function moduleLocalDeclarations(source) {
     const out = new Set();
-    for (const m of source.matchAll(/^(?:export\s+)?(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)/gm)) out.add(m[1]);
+    // Module declarations can share a line (`helper(); function sibling(){}`)
+    // or follow a closing function/class body without a newline. The previous
+    // line-anchored pattern missed those names, causing extracted handlers to
+    // treat a sibling module function as a serializable closure capture.
+    // Matching after statement/block boundaries is deliberately conservative:
+    // a nested declaration may prevent extraction, but cannot create a broken
+    // lazy chunk.
+    for (const m of source.matchAll(/(?:^|[;{}\n\r])\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:const|let|var|function|class)\s+([A-Za-z_$][\w$]*)/gm)) out.add(m[1]);
     return out;
 }
 function arrowInfo(expr) {

@@ -18,6 +18,11 @@ import { createMemoryNativeDriver, createNativeRenderer } from '../src/interop/n
 import { h } from '../src/dom/vnode.ts';
 import { server, handleServerFunction } from '../src/server/rpc.ts';
 import { buildProject, dependencySpecs } from '../tools/build.ts';
+import { minifyCSS } from '../tools/css.ts';
+
+test('CSS minifier removes comments and formatting without changing strings, selectors, or calc spacing', () => {
+	assert.equal(minifyCSS(`/* comment */ .menu :hover { width: calc(100% - 1rem); content: "a  b"; color: red; }`), `.menu :hover{width:calc(100% - 1rem);content:"a  b";color:red}`);
+});
 
 test('V8-backed JavaScript validation accepts full module grammar and reports syntax locations', () => {
 	const good = validateJavaScript(`export class Box { #x=1; static { this.ready=true } value=()=>this.#x }\nawait Promise.resolve();`, { filename: 'full.js' });
@@ -145,6 +150,7 @@ test('production single bundle mode emits one static app entry', async () => {
 		await fs.writeFile(path.join(root, 'src', 'main.jsx'), `import { mount } from '@oarkflow/lithe/dom'; export function unusedHelper(){return 'remove-me'} mount(document.getElementById('app'), <main className="ready">Ready</main>);`);
 		const { manifest, out } = await buildProject(root, { bundle: 'single', sourceMaps: false, enforceBudgets: false });
 		assert.equal(manifest.bundle, 'single'); assert.deepEqual(manifest.chunks.entries, ['app.js']); assert.equal(manifest.eventChunks.length, 0); assert.equal(manifest.assetVersion, null); await assert.rejects(fs.access(path.join(out, '__lithe_events')));
+		assert.equal(manifest.files.some(file => /\.(?:ts|tsx|jsx|map)$/.test(file)), false, 'single bundle must not expose source files or source maps');
 		const app = await fs.readFile(path.join(out, 'app.js'), 'utf8'); assert.ok(app.includes('__litheRequire')); assert.doesNotMatch(app, /remove-me/); await assert.rejects(fs.access(path.join(out, 'src', 'main.js')));
 		assert.match(await fs.readFile(path.join(out, 'index.html'), 'utf8'), /src="\/app\.js"/);
 		assert.match(await fs.readFile(path.join(out, 'app.css'), 'utf8'), /\.ready\{color:red\}/); await assert.rejects(fs.access(path.join(out, 'lithe.css')));
@@ -164,5 +170,26 @@ test('chunks mode tracks initial JavaScript budget separately from lazy imports'
 		assert.ok(!manifest.chunks.initial.some(x => x.endsWith('heavy.js')));
 		assert.ok(manifest.chunks.reachable.some(x => x.endsWith('heavy.js')));
 		assert.ok(manifest.initialJSGzip < manifest.jsGzip);
+	} finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('chunked CLI default groups sibling lazy modules into one minified feature chunk', async () => {
+	const root = await fs.mkdtemp(path.join(os.tmpdir(), 'lithe-grouped-chunks-'));
+	try {
+		await fs.mkdir(path.join(root, 'src', 'feature'), { recursive: true });
+		await fs.mkdir(path.join(root, 'public'), { recursive: true });
+		await fs.writeFile(path.join(root, 'public', 'index.html'), `<div id="app"></div><script type="module" src="/src/main.js"></script>`);
+		await fs.writeFile(path.join(root, 'src', 'main.js'), `Promise.all([import('./feature/a.js'), import('./feature/b.js')]);`);
+		await fs.writeFile(path.join(root, 'src', 'feature', 'a.js'), `export const a = 'a';`);
+		await fs.writeFile(path.join(root, 'src', 'feature', 'b.js'), `export const b = 'b';`);
+		const { manifest, out } = await buildProject(root, { defaultBundle: 'chunks', sourceMaps: false, enforceBudgets: false });
+		assert.equal(manifest.bundle, 'chunks');
+		assert.equal(manifest.chunks.reachable.length, 2, 'one initial bundle plus one feature bundle');
+		assert.equal(manifest.files.some(file => /\.(?:ts|tsx|jsx|map)$/.test(file)), false, 'chunked build must not expose source files or source maps');
+		const feature = await fs.readFile(path.join(out, 'assets', 'feature.js'), 'utf8');
+		assert.ok(feature.includes('src/feature/a.js'));
+		assert.ok(feature.includes('src/feature/b.js'));
+		assert.doesNotMatch(feature, /\n\s/);
+		assert.doesNotMatch(feature, /src\/main\.js/);
 	} finally { await fs.rm(root, { recursive: true, force: true }); }
 });
